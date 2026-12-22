@@ -44,18 +44,35 @@ Follow a run with `tail -f work/<name>/0-log/0_driver_<jobid>.out`. If a stage f
 With `-g` and `-k`, every symbol and keyword counts as a gene of its own. To give synonyms one name, use a gene list (`-f`), tab-separated, with several terms separated by `;`:
 
 ```text
-geosmin_synthase   geoA   geosmin synthase;germacradienol synthase
+geosmin_synthase          geosmin*;germacradienol*
 amoA               amoA   ammonia monooxygenase subunit A
 ```
 
-The columns are: name, symbols, keywords. The name goes in the `gene` column of the taxonomy file. A record found by two genes belongs to the first in the list.
+The columns are: name, symbols, keywords. Leave symbols or keywords empty if you don't need them, but keep both tabs. The name goes in the `gene` column of the taxonomy file. A record found by two genes belongs to the first in the list.
 
-- **Symbols** are matched to the gene name of the record, **keywords** to the protein name and title. `*` works as a wildcard.
-- **Look at `<name>.search.tsv`** for the number of records per term. Symbols can mean different things: `cyc2` is used for geosmin synthase, but also for a cytochrome, and finds thousands of bacterial records.
+- **Symbols** are matched to the gene name of the record, **keywords** to the protein name and title. `*` at the end of a word works as a wildcard.
+- **Names joined by a slash are one word at NCBI.** A search for `geosmin` misses "germacradienol/geosmin synthase", and `germacradienol*` finds it. Keep the part before the `*` long: NCBI only uses the first 600 variations, so a short one such as `geo*` misses records without a warning.
+- **Look at `<name>.search.tsv`** for the number of records per term. If it is much lower than you expect, the gene probably has other names.
 - **The search trusts NCBI's annotation.** Wrongly named genes are included, and genes with another name are missed.
 - **Common genes** have very many records (`recA` in Bacteria: about 300,000). The pipeline stops above 100,000 (`-M`). Narrow the search with a smaller taxonomic group or a higher `-l`. `-u` leaves out environmental sequences: for bacterial `amoA` that is 1,700 instead of 68,000 records.
 - **Genes without a protein**, such as 16S rRNA, need `-m nucleotide`. This takes whole records, so the length limits keep genomes out:
   `./deploy.sh -n strep16S -p epyc -t 1883 -m nucleotide -k "16S ribosomal RNA" -l 1000 -L 2000`
+
+### Example: geosmin synthase
+
+This gene has several symbols (`geoA`, `cyc2`, `gsy1`) and descriptions ("geosmin synthase", "germacradienol/geosmin synthase"). In Bacteria, December 2026:
+
+| Search | Records |
+|---|---|
+| symbol `geoA` | about 850 |
+| keywords `geosmin synthase` and `germacradienol synthase` | about 1,400 |
+| keywords `geosmin*` and `germacradienol*` | about 8,000 |
+
+The last search already includes nearly all records with the three symbols. The symbols would add fewer than 100, and some of those are other enzymes. The list is in `examples/geosmin.tsv`:
+
+```bash
+./deploy.sh -n geosmin_all -p epyc -t 2 -f examples/geosmin.tsv
+```
 
 ## Results
 

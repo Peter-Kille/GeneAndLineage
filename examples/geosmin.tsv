@@ -1,0 +1,3 @@
+# Geosmin synthase. It has several symbols (geoA, cyc2, gsy1), but the descriptions find nearly all of them.
+# The * is needed: NCBI treats "germacradienol/geosmin" as one word.
+geosmin_synthase		geosmin*;germacradienol*
