@@ -1,0 +1,94 @@
+# GeneAndLineage
+
+A Slurm pipeline that collects the nucleotide sequences of chosen genes from NCBI, within a chosen taxonomic group, and builds the taxonomy table that goes with them.
+
+1. **Search** NCBI by gene symbol and/or keyword, restricted by taxonomic ID (2 = Bacteria)
+2. **Download** the coding sequences, cut out of their genomes and in the reading direction
+3. **Look up the lineage** of every organism, domain to species
+4. **Remove redundancy**, keeping the longest of the sequences that are the same
+
+The FASTA and taxonomy files go straight into [Metagenomic-Targeted-gene-mapping](https://github.com/Peter-Kille/Metagenomic-Targeted-gene-mapping) as `-g` and `-x`.
+
+It needs only `python3` and internet access: no containers, databases or taxonkit. It uses the same design as [metagenomic_slurm](https://github.com/Peter-Kille/metagenomic_slurm), whose [PIPELINE_GUIDE.md](https://github.com/Peter-Kille/metagenomic_slurm/blob/main/PIPELINE_GUIDE.md) explains the driver job, `run()` and the done markers.
+
+## Quick start
+
+```bash
+git clone https://github.com/Peter-Kille/GeneAndLineage.git
+cd GeneAndLineage
+
+# one gene symbol, all Bacteria
+./deploy.sh -n geoA -p epyc -t 2 -g geoA
+
+# a list of genes with their synonyms, Bacteria and Archaea, complete genes only
+./deploy.sh -n mygenes -p epyc -t 2,2157 -f examples/genes.tsv -c
+
+# compute nodes without internet: run on the login node, no Slurm (use tmux or screen)
+./deploy.sh -n geoA -t 2 -g geoA --local
+```
+
+Then map metagenomes against the result:
+
+```bash
+./deploy.sh -n run1 -p epyc -t /path/to/trimmed -G \
+    -g /path/to/GeneAndLineage/outdir/mygenes/mygenes.fasta \
+    -x /path/to/GeneAndLineage/outdir/mygenes/mygenes.taxonomy.tsv
+```
+
+Follow a run with `tail -f work/<name>/0-log/0_driver_<jobid>.out`. If a stage fails, fix the cause and give the same command again: finished stages, and sequences already downloaded, are not repeated. `./deploy.sh -h` lists all options.
+
+**API key.** NCBI allows 3 requests per second, or 10 with a free key (NCBI account > Settings > API Key Management). Put `export NCBI_API_KEY=...` in your `~/.bashrc`, not in this repository.
+
+## Choosing search terms
+
+With `-g` and `-k`, every symbol and keyword counts as a gene of its own. To give synonyms one name, use a gene list (`-f`), tab-separated, with several terms separated by `;`:
+
+```text
+geosmin_synthase   geoA   geosmin synthase;germacradienol synthase
+amoA               amoA   ammonia monooxygenase subunit A
+```
+
+The columns are: name, symbols, keywords. The name goes in the `gene` column of the taxonomy file. A record found by two genes belongs to the first in the list.
+
+- **Symbols** are matched to the gene name of the record, **keywords** to the protein name and title. `*` works as a wildcard.
+- **Look at `<name>.search.tsv`** for the number of records per term. Symbols can mean different things: `cyc2` is used for geosmin synthase, but also for a cytochrome, and finds thousands of bacterial records.
+- **The search trusts NCBI's annotation.** Wrongly named genes are included, and genes with another name are missed.
+- **Common genes** have very many records (`recA` in Bacteria: about 300,000). The pipeline stops above 100,000 (`-M`). Narrow the search with a smaller taxonomic group or a higher `-l`. `-u` leaves out environmental sequences: for bacterial `amoA` that is 1,700 instead of 68,000 records.
+- **Genes without a protein**, such as 16S rRNA, need `-m nucleotide`. This takes whole records, so the length limits keep genomes out:
+  `./deploy.sh -n strep16S -p epyc -t 1883 -m nucleotide -k "16S ribosomal RNA" -l 1000 -L 2000`
+
+## Results
+
+In `outdir/<name>/`:
+
+| File | Contents |
+|---|---|
+| `<name>.fasta` | The sequences that were kept |
+| `<name>.taxonomy.tsv` | `id`, `gene`, domain, phylum, class, order, family, genus, species, `taxid` |
+| `<name>.metadata.tsv` | Origin of each sequence (organism, accession, position, protein), complete or partial, how many sequences it stands for, the species that have it, and the full NCBI lineage |
+| `<name>.redundant.tsv` | Every sequence that was removed, and the one kept instead |
+| `<name>.search.tsv` | Records found per search term |
+| `<name>.report.txt` | Summary |
+
+The sequence ID holds both accessions: `LC951420.1_cds_BIO40655.1_1` is protein BIO40655.1 in nucleotide record LC951420.1. Ranks that NCBI does not give are `NA`.
+
+## What counts as redundant
+
+A sequence is removed if it is **identical** to another, or lies **completely inside a longer one**, on either strand. There is no similarity threshold: sequences that differ by one base are both kept.
+
+Identical sequences can come from different organisms, and only one of them is kept. Reads from such a gene cannot be told apart by species, so there is a choice (`-s`):
+
+- `own` (default): the lineage of the sequence that is kept. The one with the most complete lineage and a named species is preferred.
+- `lca`: only the ranks that all organisms with the identical sequence share, and `NA` below that. This is the cautious choice for counting reads per species. Fragments inside a longer sequence are not considered.
+
+Either way, `metadata.tsv` lists all species with that sequence, and their shared lineage.
+
+## How it works
+
+- **The protein database is searched**, because each annotated coding sequence has its own record there, also when it lies in a genome. NCBI then returns only the coding sequence. A search of the nucleotide database would return whole genomes.
+- **RefSeq `WP_` proteins** have no nucleotide sequence of their own. The pipeline looks up the identical GenBank proteins and takes one per species, so a gene variant that differs only in silent mutations within a species can be missed.
+- **Taxids come with the records**, and lineages from NCBI Taxonomy, so the `accession2taxid` files (tens of GB) are not needed.
+- Records without a nucleotide sequence, such as Swiss-Prot entries, are listed in `work/<name>/2-sequences/not_available.txt`.
+- **Changed settings.** Give the same command with the new setting: only the stages that depend on it run again. To repeat a search later, for new NCBI records, use a new `-n`.
+
+Prof Peter Kille - kille@cardiff.cf.ac.uk

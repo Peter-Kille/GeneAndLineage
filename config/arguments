@@ -1,0 +1,159 @@
+#!/bin/bash
+# Options of the GeneAndLineage pipeline
+
+# Capture the command line exactly as typed (must be before getopt/set -- changes the positional parameters);
+# it is written to the log directory by config/folders
+CMDLINE="$(printf '%q ' "$0" "$@")"
+export CMDLINE
+
+
+# ---- Defaults ----
+NAME=""
+PART=""
+workdir=""                  # default: ./work/<name>
+symbols=""                  # gene symbols, comma-separated
+keywords=""                 # words in the protein name or title, comma-separated
+genes=""                    # or a file with a list of genes
+taxid=""                    # NCBI taxonomy ID(s): 2 = Bacteria, 2157 = Archaea, 4751 = Fungi
+mode="cds"                  # cds = coding sequences, nucleotide = whole records (e.g. 16S rRNA)
+min_length=100              # in nucleotides
+max_length=10000
+max_records=100000          # stop if a search finds more than this
+complete_only="no"
+no_uncultured="no"
+extra=""                    # extra Entrez search terms
+shared="own"                # own = lineage of the sequence that is kept, lca = only what identical sequences share
+
+# Driver: deploy.sh re-submits itself as a small Slurm job that submits and waits for each stage in turn
+driver_part="epyc_long"     # 1 CPU / 1 GB job; epyc_long allows 7 days (epyc/epyc_bigram cap at 3 days)
+driver_time="7-00:00:00"
+foreground="no"             # yes = run the driver in this shell, the stages are still Slurm jobs
+local_run="no"              # yes = run everything in this shell, without Slurm
+
+# Allowed partitions
+VALID_PART=("epyc" "epyc_long" "devel" "defq" "epyc_ssd" "epyc -w f02-14" "epyc_bigram" "epyc_bigram -w c1-11" "epyc_bigram -w c1-35")
+
+validate_partition() {
+  for valid in "${VALID_PART[@]}"; do
+    [[ "$1" == "$valid" ]] && return 0
+  done
+  return 1
+}
+
+fail() { echo "Error: $*" >&2; echo "Use --help for usage." >&2; exit 1; }
+
+print_help() {
+  cat <<HELP
+Usage: ./deploy.sh -n NAME -p PARTITION -t TAXID -g SYMBOLS -k KEYWORDS [options]
+
+Required:
+  -n, --name NAME           Run name - should be unique (letters, numbers, . _ -)
+  -p, --partition P         Partition / hpc queue (epyc, epyc_bigram, ...), or use --local
+  -t, --taxid N             NCBI taxonomy ID, e.g. 2 = Bacteria. Several: 2,2157
+
+What to search for (at least one):
+  -g, --genes LIST          Gene symbols, comma-separated: "geoA" or "amoA,amoB"
+  -k, --keywords LIST       Words in the protein name or title, comma-separated: "geosmin synthase"
+  -f, --gene-file FILE      A list of genes with their symbols and keywords (see README and examples/)
+
+Which sequences:
+  -m, --mode cds|nucleotide cds (default) = coding sequences, also from within genomes
+                            nucleotide = whole records, for genes without a protein such as 16S rRNA
+  -l, --min-length N        Shortest sequence, in nucleotides - default 100
+  -L, --max-length N        Longest sequence, in nucleotides - default 10000
+  -c, --complete-only       Leave out partial genes
+  -u, --no-uncultured       Leave out environmental sequences ("uncultured bacterium")
+  -q, --query TEXT          Extra Entrez search terms, e.g. 'NOT hypothetical[Title]'
+  -M, --max-records N       Stop if the search finds more records than this - default 100000
+
+Lineage:
+  -s, --shared own|lca      If one sequence occurs in several organisms: own (default) = lineage of the sequence
+                            that is kept, lca = only the ranks that all of them share
+
+Running:
+  -w, --work DIR            Working folder - default is ./work/NAME
+  -N, --local               Run everything in this shell, without Slurm (if compute nodes have no internet)
+  -D, --driver-partition P  Partition of the driver job - default epyc_long (or use -D epyc -T 3-00:00:00)
+  -T, --driver-time T       Walltime of the driver job - default 7-00:00:00
+  -F, --foreground          Run the driver in this shell (use inside tmux/screen) instead of as a Slurm job
+  -h, --help                Show this help message
+
+A free NCBI API key makes the downloads about 3 times faster:  export NCBI_API_KEY=...
+HELP
+  exit 0
+}
+
+PARSED=$(getopt -o n:p:w:t:g:k:f:m:l:L:cuq:M:s:D:T:FNh \
+    --long name:,partition:,work:,taxid:,genes:,keywords:,gene-file:,mode:,min-length:,max-length:,complete-only,no-uncultured,query:,max-records:,shared:,driver-partition:,driver-time:,foreground,local,help \
+    -- "$@") || { echo "Failed to parse options. Use --help for usage." >&2; exit 1; }
+eval set -- "$PARSED"
+
+while true; do
+  case "$1" in
+    -n|--name) NAME="$2"; shift 2 ;;
+    -p|--partition) PART="$2"; shift 2 ;;
+    -w|--work) workdir="$2"; shift 2 ;;
+    -t|--taxid) taxid="${2// /}"; shift 2 ;;
+    -g|--genes) symbols="$2"; shift 2 ;;
+    -k|--keywords) keywords="$2"; shift 2 ;;
+    -f|--gene-file) genes="$2"; shift 2 ;;
+    -m|--mode) mode="$2"; shift 2 ;;
+    -l|--min-length) min_length="$2"; shift 2 ;;
+    -L|--max-length) max_length="$2"; shift 2 ;;
+    -c|--complete-only) complete_only="yes"; shift ;;
+    -u|--no-uncultured) no_uncultured="yes"; shift ;;
+    -q|--query) extra="$2"; shift 2 ;;
+    -M|--max-records) max_records="$2"; shift 2 ;;
+    -s|--shared) shared="$2"; shift 2 ;;
+    -D|--driver-partition) driver_part="$2"; shift 2 ;;
+    -T|--driver-time) driver_time="$2"; shift 2 ;;
+    -F|--foreground) foreground="yes"; shift ;;
+    -N|--local) local_run="yes"; shift ;;
+    -h|--help) print_help ;;
+    --) shift; break ;;
+    *) fail "unexpected option: $1" ;;
+  esac
+done
+[[ $# -gt 0 ]] && fail "unexpected argument '$1' (put quotes around values with spaces)"
+
+# ---- Validate on the login node, before anything is submitted ----
+[[ -n "$NAME" ]] || fail "--name is required - a unique run name."
+[[ "$NAME" =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]] || fail "--name may only contain letters, numbers, . _ and -"
+if [[ "$local_run" != "yes" ]]; then
+  [[ -n "$PART" ]] || fail "--partition is required - the partition / hpc queue (or use --local)."
+  validate_partition "$PART" || fail "invalid partition '$PART'. Allowed: ${VALID_PART[*]}"
+fi
+[[ -n "$taxid" ]] || fail "--taxid is required, e.g. 2 for Bacteria (see https://www.ncbi.nlm.nih.gov/taxonomy)"
+[[ "$taxid" =~ ^[0-9]+(,[0-9]+)*$ ]] || fail "--taxid must be a number, or several separated by commas"
+[[ -n "${symbols}${keywords}${genes}" ]] || fail "nothing to search for: use --genes, --keywords or --gene-file"
+[[ -n "$genes" && -n "${symbols}${keywords}" ]] && fail "use either --gene-file, or --genes and --keywords"
+[[ "$mode" == "cds" || "$mode" == "nucleotide" ]] || fail "--mode must be cds or nucleotide"
+[[ "$shared" == "own" || "$shared" == "lca" ]] || fail "--shared must be own or lca"
+for value in "$min_length" "$max_length" "$max_records"; do
+  [[ "$value" =~ ^[1-9][0-9]*$ ]] || fail "'$value' must be a whole number above 0"
+done
+[[ "$min_length" -le "$max_length" ]] || fail "--min-length is larger than --max-length"
+command -v python3 > /dev/null || fail "python3 is not available"
+
+if [[ -n "$genes" ]]; then
+  [[ -f "$genes" ]] || fail "--gene-file not found: $genes"
+  genes="$(readlink -f "$genes")"
+fi
+
+workdir="${workdir:-$(pwd)/work/${NAME}}"
+mkdir -p "$workdir" && workdir="$(cd "$workdir" && pwd -P)" || fail "cannot create the work folder $workdir"
+for p in "$pipedir" "$workdir"; do
+  [[ "$p" == *[[:space:]]* ]] && fail "paths may not contain spaces: $p"
+done
+
+# Everything that decides which sequences are found, and how they are filtered (deploy.sh notices changes)
+search_settings="taxid ${taxid} | ${mode} | length ${min_length}-${max_length} | no uncultured: ${no_uncultured} | extra: ${extra}"
+
+echo "Run name (unique): ${NAME}"
+echo "Partition: ${PART:-none, running in this shell}"
+echo "Working directory: ${workdir}"
+echo "Search: ${genes:-symbols [${symbols}] keywords [${keywords}]}"
+echo "Settings: ${search_settings} | complete only: ${complete_only}"
+
+export NAME PART workdir symbols keywords genes taxid mode min_length max_length max_records
+export complete_only no_uncultured extra shared
