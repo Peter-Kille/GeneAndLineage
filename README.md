@@ -2,14 +2,14 @@
 
 A Slurm pipeline that collects the nucleotide sequences of chosen genes from NCBI, within a chosen taxonomic group, and builds the taxonomy table that goes with them.
 
-1. **Search** NCBI by gene symbol and/or keyword, restricted by taxonomic ID (2 = Bacteria)
+1. **Search** NCBI by gene symbol and/or keyword, restricted by taxonomic ID (2 = Bacteria). Optionally also **search genomes with an HMM**, to find genes that are not named, and to check those that are
 2. **Download** the coding sequences, cut out of their genomes and in the reading direction
 3. **Look up the lineage** of every organism, domain to species
 4. **Remove redundancy**, keeping the longest of the sequences that are the same
 
 The FASTA and taxonomy files go straight into [Metagenomic-Targeted-gene-mapping](https://github.com/Peter-Kille/Metagenomic-Targeted-gene-mapping) as `-g` and `-x`.
 
-It needs only `python3` and internet access: no containers, databases or taxonkit. It uses the same design as [metagenomic_slurm](https://github.com/Peter-Kille/metagenomic_slurm), whose [PIPELINE_GUIDE.md](https://github.com/Peter-Kille/metagenomic_slurm/blob/main/PIPELINE_GUIDE.md) explains the driver job, `run()` and the done markers.
+A search by name needs only `python3` and internet access. The HMM search also needs MAFFT (a module on skomer) and HMMER (a small container, downloaded once). No databases have to be installed. It uses the same design as [metagenomic_slurm](https://github.com/Peter-Kille/metagenomic_slurm), whose [PIPELINE_GUIDE.md](https://github.com/Peter-Kille/metagenomic_slurm/blob/main/PIPELINE_GUIDE.md) explains the driver job, `run()` and the done markers.
 
 ## Quick start
 
@@ -22,6 +22,9 @@ cd GeneAndLineage
 
 # a list of genes with their synonyms, Bacteria and Archaea, complete genes only
 ./deploy.sh -n mygenes -p epyc -t 2,2157 -f examples/genes.tsv -c
+
+# by name and by HMM: geosmin synthase in all Bacteria
+./deploy.sh -n geosmin -p epyc -t 2 -f examples/geosmin.tsv
 
 # compute nodes without internet: run on the login node, no Slurm (use tmux or screen)
 ./deploy.sh -n geoA -t 2 -g geoA --local
@@ -68,11 +71,51 @@ This gene has several symbols (`geoA`, `cyc2`, `gsy1`) and descriptions ("geosmi
 | keywords `geosmin synthase` and `germacradienol synthase` | about 1,400 |
 | keywords `geosmin*` and `germacradienol*` | about 8,000 |
 
-The last search already includes nearly all records with the three symbols. The symbols would add fewer than 100, and some of those are other enzymes. The list is in `examples/geosmin.tsv`:
+The last search already includes nearly all records with the three symbols. The symbols would add fewer than 100, and some of those are other enzymes. The list is in `examples/geosmin.tsv`, which also has the reference proteins for an HMM search.
 
-```bash
-./deploy.sh -n geosmin_all -p epyc -t 2 -f examples/geosmin.tsv
+## Searching with an HMM
+
+Names miss genes that are called "terpene synthase family protein" or "hypothetical protein", and include some that are named wrongly. An HMM (a profile of which amino acids occur at each position) finds a gene by its sequence. To use it for any gene, add **reference proteins** to the gene list:
+
+| Column | Contents |
+|---|---|
+| 1 name | the name in the results |
+| 2 symbols | optional |
+| 3 keywords | optional |
+| 4 references | NCBI protein accessions separated by `;`, or one protein FASTA file, or one ready-made `.hmm` file (Pfam, NCBIfam). File names are relative to the gene list |
+| 5 motifs | optional: patterns that every complete protein must have, separated by `;`. `X` is any amino acid, `[LIV]` one of these |
+
+```text
+geosmin_synthase      geosmin*;germacradienol*   Q9X839;WP_063873980.1;QDF07690.1   [ND]D[LIV]X[ST]XXXE
 ```
+
+Genes without references are only searched by name, so both kinds can be in one list. Leave columns 2 and 3 empty to search by HMM only.
+
+**What is searched.** The proteins of NCBI's reference genomes in your taxonomic group, one genome per species (Bacteria: about 23,000). They are downloaded, searched and dropped again in batches, so no disk space is needed. `-G all` searches every RefSeq genome instead, which is for small groups such as one genus. Genes that are only in other strains, metagenomes or single-gene records are not found by the HMM, but the search by name still covers those.
+
+**What counts as a match**
+- a **score** of at least half that of the lowest-scoring reference protein (`-S 0.5`). A ready-made model uses its own cutoff, if it has one
+- at least 70% of the model **covered** (`-C 0.7`)
+- all **motifs**, if you gave any
+- **partial genes** are judged on the part that is there, and marked `partial`
+
+**Genes found by name are checked too.** They are kept, but marked `hmm_match = no` in the metadata if they do not match. `-x` leaves them out. Use it if wrongly named genes would disturb your read counts.
+
+**Choosing references**
+- Take 3 or more proteins with a proven function, from groups as different as the gene occurs in. The score of the most unusual one sets the limit.
+- Related genes with another function are the main risk. With references from *Nitrosomonas* and *Nitrosospira*, true `amoA` scores about 600 and its relative `pmoA` (methane monooxygenase) about 270, so 0.5 separates them. Look at the scores in `<name>.metadata.tsv` and `<name>.hmm_rejected.tsv`: there is usually a gap between the gene and its relatives, and `-S` should be in it.
+- Use motifs sparingly, and as general as the literature allows. A motif copied from one protein (`NDLFSYQRE`) rejects a third of the likely geosmin synthases.
+- Changing `-S`, `-C`, `-x` or the motifs takes a minute, because the genomes are not searched again.
+
+**Example: geosmin synthase in all Bacteria** (`examples/geosmin.tsv`, December 2026)
+
+| | Sequences kept | Species |
+|---|---|---|
+| by name only | 3,170 | 1,961 |
+| by name and HMM | 4,159 | 2,811 |
+| by name and HMM, with `-x` | 4,077 | 2,803 |
+
+Most of the genes that only the HMM found are called "terpene synthase family protein". 82 of the sequences found by name do not match the model. Searching 22,957 genomes took 18 minutes with 4 tasks at a time.
 
 ## Results
 
@@ -82,10 +125,12 @@ In `outdir/<name>/`:
 |---|---|
 | `<name>.fasta` | The sequences that were kept |
 | `<name>.taxonomy.tsv` | `id`, `gene`, domain, phylum, class, order, family, genus, species, `taxid` |
-| `<name>.metadata.tsv` | Origin of each sequence (organism, accession, position, protein), complete or partial, how many sequences it stands for, the species that have it, and the full NCBI lineage |
+| `<name>.metadata.tsv` | Origin of each sequence (organism, accession, position, protein), complete or partial, how many sequences it stands for, the species that have it, the full NCBI lineage, how it was found, and the result of the HMM check |
 | `<name>.redundant.tsv` | Every sequence that was removed, and the one kept instead |
 | `<name>.search.tsv` | Records found per search term |
 | `<name>.report.txt` | Summary |
+| `<name>.hmm_rejected.tsv` | HMM search: similar proteins that do not match, and why |
+| `<name>.models.hmm` | HMM search: the models |
 
 The sequence ID holds both accessions: `LC951420.1_cds_BIO40655.1_1` is protein BIO40655.1 in nucleotide record LC951420.1. Ranks that NCBI does not give are `NA`.
 
@@ -106,6 +151,7 @@ Either way, `metadata.tsv` lists all species with that sequence, and their share
 - **RefSeq `WP_` proteins** have no nucleotide sequence of their own. The pipeline looks up the identical GenBank proteins and takes one per species, so a gene variant that differs only in silent mutations within a species can be missed.
 - **Taxids come with the records**, and lineages from NCBI Taxonomy, so the `accession2taxid` files (tens of GB) are not needed.
 - Records without a nucleotide sequence, such as Swiss-Prot entries, are listed in `work/<name>/2-sequences/not_available.txt`.
+- **The HMM** is made with MAFFT and `hmmbuild`, and searched with `hmmsearch`. The genomes are shared by up to 8 array tasks, 50 genomes at a time. An interrupted search carries on with the batches that are missing.
 - **Changed settings.** Give the same command with the new setting: only the stages that depend on it run again. To repeat a search later, for new NCBI records, use a new `-n`.
 
 Prof Peter Kille - kille@cardiff.cf.ac.uk

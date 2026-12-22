@@ -1,3 +1,6 @@
-# Geosmin synthase. It has several symbols (geoA, cyc2, gsy1), but the descriptions find nearly all of them.
-# The * is needed: NCBI treats "germacradienol/geosmin" as one word.
-geosmin_synthase		geosmin*;germacradienol*
+# Geosmin synthase, by name and by HMM. Columns: name, symbols, keywords, reference proteins, motifs
+# Name:   it has several symbols (geoA, cyc2, gsy1), but the descriptions find nearly all of them.
+#         The * is needed: NCBI treats "germacradienol/geosmin" as one word.
+# HMM:    references from Streptomyces coelicolor (SCO6073), Nodularia spumigena and Myxococcus xanthus.
+# Motif:  metal-binding NSE motif of sesquiterpene synthases, (N,D)D(L,I,V)X(S,T)XXXE
+geosmin_synthase		geosmin*;germacradienol*	Q9X839;WP_063873980.1;QDF07690.1	[ND]D[LIV]X[ST]XXXE

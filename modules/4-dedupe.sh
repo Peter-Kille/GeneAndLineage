@@ -16,8 +16,8 @@ cat $0
 set -e    # stop at the first command that fails
 
 python3 "${scriptdir}/dedupe.py" \
-    --fasta "${seqdir}/sequences.fasta" \
-    --records "${seqdir}/sequences.tsv" \
+    --fasta "${final_sequences}.fasta" \
+    --records "${final_sequences}.tsv" \
     --lineage "${lineagedir}/lineage.tsv" \
     --shared "${shared}" \
     --output "${outdir}/${NAME}"

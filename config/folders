@@ -7,14 +7,25 @@ outdir="${pipedir}/outdir/${NAME}"
 log="${workdir}/0-log"
 genelist="${workdir}/genes.tsv"             # the genes of this run: name, symbols, keywords
 
-searchdir="${workdir}/1-search"             # step 1: records.tsv, search.txt
-seqdir="${workdir}/2-sequences"             # step 2: sequences.fasta, sequences.tsv
+searchdir="${workdir}/1-search"             # step 1A: records.tsv, search.txt
+hmmdir="${workdir}/1B-hmm"                  # step 1B: models.hmm, models.tsv, genomes.tsv
+hitdir="${workdir}/1C-genome_hits"          # step 1C: one table per batch of genomes
+containerdir="${pipedir}/singularities"     # step 1B: HMMER container
+seqdir="${workdir}/2-sequences"             # step 2A: sequences.fasta, .tsv   step 2B: checked.fasta, .tsv
 lineagedir="${workdir}/3-lineage"           # step 3: lineage.tsv
 
-mkdir -p "${outdir}" "${log}" "${searchdir}" "${seqdir}" "${lineagedir}"
+mkdir -p "${outdir}" "${log}" "${searchdir}" "${seqdir}" "${lineagedir}" \
+         "${hmmdir}" "${hitdir}" "${containerdir}/cache"
 
 export pipedir moduledir scriptdir outdir log genelist
-export searchdir seqdir lineagedir
+export searchdir hmmdir hitdir containerdir seqdir lineagedir
+
+# The sequences that steps 3 and 4 work with
+if [[ "${use_hmm}" == "yes" ]]; then
+    export final_sequences="${seqdir}/checked"
+else
+    export final_sequences="${seqdir}/sequences"
+fi
 
 # Record how the pipeline was launched (appended, so repeated deploys keep a history)
 # (skipped inside the driver job, which re-runs the same command)

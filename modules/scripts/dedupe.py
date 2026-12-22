@@ -8,7 +8,7 @@ Of several identical sequences, the one with the most complete lineage is kept.
 
 Input
   --fasta     all downloaded sequences (step 2)
-  --records   one line per sequence: id, gene, taxid, organism, ... (step 2)
+  --records   one line per sequence: id, gene, taxid, organism, ... (step 2), and the HMM check if there was one
   --lineage   one line per taxid: domain to species, and the full lineage (step 3)
 
 Output (PREFIX is given with --output)
@@ -146,6 +146,10 @@ def main():
         else:
             contained[removed[name][0]] += 1
 
+    def found_by(name):
+        """name, hmm or name+hmm: how this sequence, or one identical to it, was found"""
+        return "+".join(sorted({records[member].get("found_by") or "name" for member in members[name]}, reverse=True))
+
     kept = sorted((name for name in order if name not in removed), key=lambda n: (records[n]["gene"], n))
     several_species = 0
     with open(args.output + ".fasta", "w") as fasta, \
@@ -154,7 +158,9 @@ def main():
         taxonomy.write("\t".join(["id", "gene"] + RANKS + ["taxid"]) + "\n")
         metadata.write("\t".join(["id", "gene", "organism", "taxid", "length", "partial", "nucleotide", "location",
                                   "protein", "description", "identical_sequences", "contained_sequences",
-                                  "species_with_this_sequence", "shared_lineage", "full_lineage"]) + "\n")
+                                  "species_with_this_sequence", "shared_lineage", "full_lineage",
+                                  "found_by", "hmm_evalue", "hmm_score", "hmm_coverage", "motifs", "hmm_match",
+                                  "hmm_note"]) + "\n")
         for name in kept:
             record, sequence = records[name], sequences[name]
             group = [lineage_of(member) for member in members[name]]
@@ -171,7 +177,9 @@ def main():
                 name, record["gene"], record["organism"], record["taxid"], str(len(sequence)), record["partial"],
                 record["nucleotide"], record["location"], record["protein"], record["description"],
                 str(len(members[name]) - 1), str(contained[name]), "; ".join(species) or "NA",
-                ";".join(shared[r] for r in RANKS), lineage_of(name)["lineage"]]) + "\n")
+                ";".join(shared[r] for r in RANKS), lineage_of(name)["lineage"],
+                found_by(name)] + [record.get(column) or "NA" for column in
+                                   ("hmm_evalue", "hmm_score", "hmm_coverage", "motifs", "hmm_match", "reason")]) + "\n")
 
     with open(args.output + ".redundant.tsv", "w") as fh:
         fh.write("removed_id\tremoved_gene\tremoved_organism\tremoved_length\treason\tkept_id\tkept_gene\tkept_organism\n")
@@ -197,6 +205,18 @@ def main():
     for gene in sorted(found):
         species = {lineage_of(name)["species"] for name in kept if records[name]["gene"] == gene} - {"NA"}
         lines.append("%s\t%d\t%d\t%d" % (gene, found[gene], final[gene], len(species)))
+    checked = [name for name in kept if records[name].get("hmm_match", "NA") != "NA"]
+    if checked:
+        ways = Counter(found_by(name) for name in kept)
+        matches = Counter(records[name]["hmm_match"] for name in checked)
+        lines += ["", "HMM search (of the sequences kept):",
+                  "  found by name only:            %d" % ways["name"],
+                  "  found by HMM only:             %d" % ways["hmm"],
+                  "  found by both:                 %d" % ways["name+hmm"],
+                  "  match the HMM:                 %d" % matches["yes"],
+                  "  partial genes that match it:   %d" % matches["partial"],
+                  "  do NOT match the HMM:          %d%s" % (
+                      matches["no"], " (hmm_match = no in the metadata; --strict leaves them out)" if matches["no"] else "")]
     if across:
         lines += ["", "NOTE: %d removed sequence(s) were found under a different gene name than the one kept "
                       "(see the redundant table)." % across]

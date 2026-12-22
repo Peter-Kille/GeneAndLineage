@@ -10,6 +10,7 @@
 pipedir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 source "${pipedir}/config/arguments"
 source "${pipedir}/config/folders"
+source "${pipedir}/config/programs"
 
 # ---- hand over to a driver job ----
 if [[ -z "${PIPELINE_DRIVER}" && "${foreground}" != "yes" && "${local_run}" != "yes" ]]; then
@@ -33,12 +34,27 @@ fi
 # the child sbatch calls must not inherit the driver's own memory request
 unset SLURM_MEM_PER_NODE SLURM_MEM_PER_CPU SLURM_MEM_PER_GPU
 
-# Usage: run STEP_NAME  <module script>
+# Usage: run_here SCRIPT  runs a module in this shell (--local). With $tasks set, it runs as that many
+# array tasks, 4 at a time. Fails if one of the tasks failed.
+run_here() {
+    if [[ -z "${tasks}" ]]; then
+        bash "$1"
+        return
+    fi
+    export SLURM_ARRAY_TASK_COUNT="${tasks}"
+    seq "${tasks}" | xargs -P 4 -I {} env SLURM_ARRAY_TASK_ID={} bash "$1"
+    result=$?
+    unset SLURM_ARRAY_TASK_COUNT
+    return ${result}
+}
+
+# Usage: run STEP_NAME  <module script>  [number of array tasks]
 # Runs one stage, waits for it to finish, and stops the pipeline if it failed.
 # STEP_NAME is a label (we use the module's filename without .sh); it names the done-marker file.
 run() {
     step_name="$1"
     script="$2"
+    tasks="$3"
     marker="${workdir}/.done_${step_name}"
 
     # 1. Already finished in an earlier run? Then skip it.
@@ -50,12 +66,13 @@ run() {
     # 2. Submit the job and wait until it finishes (or run it here, with --local).
     if [[ "${local_run}" == "yes" ]]; then
         echo "$(date '+%F %T') RUN    ${step_name} (progress: tail -f ${log}/${step_name}_local.out)"
-        bash "$script" > "${log}/${step_name}_local.out" 2> "${log}/${step_name}_local.err"
+        run_here "$script" > "${log}/${step_name}_local.out" 2> "${log}/${step_name}_local.err"
         exit_code=$?
     else
         echo "$(date '+%F %T') SUBMIT ${step_name}"
         sbatch --wait --job-name=${NAME} --partition=${PART} \
-            --error="${log}/${step_name}_%J.err" --output="${log}/${step_name}_%J.out" "$script"
+            --error="${log}/${step_name}_%J.err" --output="${log}/${step_name}_%J.out" \
+            ${tasks:+--array="1-${tasks}"} "$script"
         exit_code=$?
     fi
 
@@ -102,17 +119,51 @@ else
 fi
 
 # Which stages have to be repeated if something changed since the last run in this work folder?
-redo_if_changed search "${search_settings} $(cat "${genelist}")" 1-search 2-download 3-lineage 4-dedupe
-redo_if_changed filter "complete only: ${complete_only}" 2-download 3-lineage 4-dedupe
-redo_if_changed output "run ${NAME}, shared lineage: ${shared}" 4-dedupe
+# Columns 4 and 5 of the gene list (reference proteins and motifs) only matter for the HMM search.
+redo_if_changed names "${search_settings} $(cut -f 1-3 "${genelist}")" \
+    1A-search 2A-download 2B-check_hits 3-lineage 4-dedupe
+redo_if_changed filter "complete only: ${complete_only}" \
+    2A-download 2B-check_hits 3-lineage 4-dedupe
+if [[ "${use_hmm}" == "yes" ]]; then
+    # A file in column 4 is part of the settings too: its contents may have changed
+    reference_files=$(cd "$(dirname "${genes}")" && awk -F'\t' '!/^#/ {print $4}' "${genelist}" | tr ';' '\n' |
+        while read -r file; do [[ -f "$file" ]] && md5sum "$file"; done)
+    model_settings="taxid ${taxid} | ${genomes} | E-value ${evalue} $(grep -v '^#' "${genelist}" | cut -f 1,4) ${reference_files}"
+    redo_if_changed models "${model_settings}" \
+        1B-build_hmm 1C-search_genomes 2B-check_hits 3-lineage 4-dedupe
+    redo_if_changed limits "${hmm_settings} $(grep -v '^#' "${genelist}" | cut -f 1,5)" \
+        2B-check_hits 3-lineage 4-dedupe
+fi
+redo_if_changed output "run ${NAME}, shared lineage: ${shared}, hmm: ${use_hmm}" \
+    3-lineage 4-dedupe
 
-# Step 1: search NCBI
+# Step 1A: search NCBI by gene symbol and keyword
 # INPUT: genelist, taxid   OUTPUT: searchdir/records.tsv (accession, gene, taxid, organism)
-run 1-search "${moduledir}/1-search.sh"
+run 1A-search "${moduledir}/1A-search.sh"
 
-# Step 2: download the nucleotide sequences
+if [[ "${use_hmm}" == "yes" ]]; then
+    # Step 1B: build an HMM from the reference proteins of each gene, and list the genomes to search
+    # INPUT: genelist   OUTPUT: hmmdir/models.hmm, models.tsv, genomes.tsv
+    run 1B-build_hmm "${moduledir}/1B-build_hmm.sh"
+
+    # Step 1C: search the proteins of all genomes with the HMMs, 50 genomes at a time, shared by up to 8 tasks
+    # INPUT: hmmdir   OUTPUT: hitdir/batch_*.tsv
+    genome_number=$(($(wc -l < "${hmmdir}/genomes.tsv") - 1))
+    task_number=$(((genome_number + 49) / 50))
+    [[ "$task_number" -gt 8 ]] && task_number=8
+    echo "Genomes to search: ${genome_number}, in ${task_number} task(s)"
+    run 1C-search_genomes "${moduledir}/1C-search_genomes_array.sh" "${task_number}"
+fi
+
+# Step 2A: download the nucleotide sequences of the records found by name
 # INPUT: searchdir   OUTPUT: seqdir/sequences.fasta and sequences.tsv
-run 2-download "${moduledir}/2-download.sh"
+run 2A-download "${moduledir}/2A-download.sh"
+
+if [[ "${use_hmm}" == "yes" ]]; then
+    # Step 2B: check the genes found by name with the HMM, and add the genes found by HMM
+    # INPUT: seqdir, hitdir, hmmdir   OUTPUT: seqdir/checked.fasta and checked.tsv
+    run 2B-check_hits "${moduledir}/2B-check_hits.sh"
+fi
 
 # Step 3: look up the full lineage of every organism
 # INPUT: seqdir   OUTPUT: lineagedir/lineage.tsv

@@ -19,26 +19,7 @@ import os
 import re
 
 import ncbi
-
-
-def read_genes(path):
-    """Gene list: name <tab> symbols <tab> keywords (several separated by ;). Return [(name, [symbols], [keywords])]"""
-    genes = []
-    with open(path, encoding="utf-8-sig") as fh:
-        for line in fh:
-            if not line.strip() or line.startswith("#"):
-                continue
-            columns = [column.strip() for column in line.rstrip("\r\n").split("\t")] + ["", ""]
-            symbols, keywords = [[t.strip().strip('"') for t in column.split(";") if t.strip()] for column in columns[1:3]]
-            if not symbols and not keywords:
-                symbols = [columns[0]]          # only a name: it is the gene symbol
-            name = re.sub(r"[^A-Za-z0-9_.()'-]+", "_", columns[0]).strip("_")
-            if not name:
-                ncbi.stop("a line of the gene list has no name in its first column: %r" % line)
-            genes.append((name, symbols, keywords))
-    if not genes:
-        ncbi.stop("the gene list %s is empty" % path)
-    return genes
+from genelist import read_genes
 
 
 def phrase(text, field):
@@ -122,8 +103,9 @@ def main():
     # 1. How many records does each term find? Asked first, so a search that is too wide stops early.
     ncbi.log("Searching the NCBI %s database" % db)
     searches, report, total = [], ["gene\tsearch term\trecords\tquery"], 0
-    for name, symbols, keywords in genes:
-        for label, query in term_queries(symbols, keywords, args.mode):
+    for gene in genes:
+        name = gene.name
+        for label, query in term_queries(gene.symbols, gene.keywords, args.mode):
             count = int(ncbi.search(db, query + limits)["count"])
             report.append("%s\t%s\t%d\t%s" % (name, label, count, query + limits))
             ncbi.log("  %s, %s: %d records%s" % (name, label, count, "" if count else "  <-- NOTHING FOUND, check the spelling"))
@@ -131,7 +113,9 @@ def main():
             total += count
     with open(os.path.join(args.output, "search.txt"), "w") as fh:
         fh.write("\n".join(report) + "\n")
-    if not total:
+    if not total and any(gene.references for gene in genes):
+        ncbi.log("Nothing was found by name. The HMM search follows.")
+    elif not total:
         ncbi.stop("nothing was found for any of the search terms.")
     if total > args.max_records:
         ncbi.stop("the search finds %d records, more than the limit of %d. Make it narrower (a smaller taxonomic "

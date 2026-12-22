@@ -1,0 +1,31 @@
+#!/bin/bash
+# Software. A search by name needs only python3. The HMM search also needs MAFFT and HMMER.
+# HMMER is not a module on skomer, so it runs from a container, which step 1B downloads once.
+
+need_module() {
+    module is-avail "$1" || { echo "Error: module $1 is not available, check config/programs" >&2; exit 1; }
+}
+
+hmmer_image="docker://quay.io/biocontainers/hmmer:3.4--hb6cb901_4"
+hmmer_sif="${containerdir}/hmmer_3.4.sif"
+mafft_module=""
+apptainer_module=""
+hmmer_prefix=""             # what to put before a HMMER command
+
+if [[ "${use_hmm}" == "yes" ]]; then
+    # STEP 1B: mafft (a copy that is already on the PATH, e.g. from conda, is used first)
+    if ! command -v mafft > /dev/null; then
+        mafft_module="MAFFT/7.526-GCC-14.3.0-with-extensions"
+        need_module ${mafft_module}
+    fi
+
+    # STEP 1B, 1C & 2B: HMMER (the same)
+    if ! command -v hmmsearch > /dev/null; then
+        apptainer_module="Apptainer/1.5.1-GCCcore-14.3.0"
+        need_module ${apptainer_module}
+        hmmer_prefix="apptainer exec --bind ${pipedir},${workdir} ${hmmer_sif}"
+    fi
+fi
+
+export hmmer_image hmmer_sif mafft_module apptainer_module hmmer_prefix
+export APPTAINER_CACHEDIR="${containerdir}/cache"

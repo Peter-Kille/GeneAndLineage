@@ -5,7 +5,7 @@
 #SBATCH --mem=8000             # in megabytes, unless unit explicitly stated
 #SBATCH --time=24:00:00        # walltime limit
 
-# Step 1: find the records of every gene at NCBI, within the taxonomic group
+# Step 2A: download the nucleotide sequence of every record (batches already downloaded are reused)
 
 echo "hostname=$(hostname)"
 echo "SLURM_JOB_ID=${SLURM_JOB_ID}"
@@ -16,18 +16,12 @@ cat $0
 set -e    # stop at the first command that fails
 
 options=()
-[[ "${no_uncultured}" == "yes" ]] && options+=(--no-uncultured)
-[[ -n "${extra}" ]] && options+=(--extra "${extra}")
+[[ "${complete_only}" == "yes" ]] && options+=(--complete-only)
 
-python3 "${scriptdir}/search_ncbi.py" \
-    --genes "${genelist}" \
-    --taxid "${taxid}" \
+python3 "${scriptdir}/download_sequences.py" \
+    --records "${searchdir}/records.tsv" \
     --mode "${mode}" \
     --min-length "${min_length}" \
     --max-length "${max_length}" \
-    --max-records "${max_records}" \
     "${options[@]}" \
-    --output "${searchdir}"
-
-# Keep the number of records per search term with the results
-cp "${searchdir}/search.txt" "${outdir}/${NAME}.search.tsv"
+    --output "${seqdir}"

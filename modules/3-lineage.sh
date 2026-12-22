@@ -16,5 +16,5 @@ cat $0
 set -e    # stop at the first command that fails
 
 python3 "${scriptdir}/get_lineage.py" \
-    --records "${seqdir}/sequences.tsv" \
+    --records "${final_sequences}.tsv" \
     --output "${lineagedir}/lineage.tsv"

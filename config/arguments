@@ -24,6 +24,17 @@ no_uncultured="no"
 extra=""                    # extra Entrez search terms
 shared="own"                # own = lineage of the sequence that is kept, lca = only what identical sequences share
 
+# HMM search, for genes that have reference proteins in the gene list
+genomes="reference"         # reference = one genome per species, all = every RefSeq genome (small groups only)
+max_genomes=50000           # stop if there are more genomes than this
+evalue="1e-10"
+min_score=0.5               # score needed, as a fraction of that of the lowest-scoring reference protein
+min_coverage=0.7            # part of the model that a complete protein has to cover
+strict="no"                 # yes = also leave out genes found by name that do not match the HMM
+
+# Resources of Peter's group: the HMMER container is linked from <resources_dir>/containers if it is there
+resources_dir="/mnt/ecotox/GROUP-smbpk/resources"
+
 # Driver: deploy.sh re-submits itself as a small Slurm job that submits and waits for each stage in turn
 driver_part="epyc_long"     # 1 CPU / 1 GB job; epyc_long allows 7 days (epyc/epyc_bigram cap at 3 days)
 driver_time="7-00:00:00"
@@ -66,6 +77,14 @@ Which sequences:
   -q, --query TEXT          Extra Entrez search terms, e.g. 'NOT hypothetical[Title]'
   -M, --max-records N       Stop if the search finds more records than this - default 100000
 
+HMM search (for genes with reference proteins in the gene list, see README):
+  -G, --genomes reference|all  Genomes to search: reference (default) = one per species,
+                            all = every RefSeq genome, for small taxonomic groups
+  -e, --evalue N            Largest E-value - default 1e-10
+  -S, --min-score N         Score needed, as a fraction of that of the reference proteins, 0-1 - default 0.5
+  -C, --min-coverage N      Part of the HMM that a complete protein covers, 0-1 - default 0.7
+  -x, --strict              Leave out genes found by name if they do not match the HMM (default: only mark them)
+
 Lineage:
   -s, --shared own|lca      If one sequence occurs in several organisms: own (default) = lineage of the sequence
                             that is kept, lca = only the ranks that all of them share
@@ -83,8 +102,8 @@ HELP
   exit 0
 }
 
-PARSED=$(getopt -o n:p:w:t:g:k:f:m:l:L:cuq:M:s:D:T:FNh \
-    --long name:,partition:,work:,taxid:,genes:,keywords:,gene-file:,mode:,min-length:,max-length:,complete-only,no-uncultured,query:,max-records:,shared:,driver-partition:,driver-time:,foreground,local,help \
+PARSED=$(getopt -o n:p:w:t:g:k:f:m:l:L:cuq:M:G:e:S:C:xs:D:T:FNh \
+    --long name:,partition:,work:,taxid:,genes:,keywords:,gene-file:,mode:,min-length:,max-length:,complete-only,no-uncultured,query:,max-records:,genomes:,evalue:,min-score:,min-coverage:,strict,shared:,driver-partition:,driver-time:,foreground,local,help \
     -- "$@") || { echo "Failed to parse options. Use --help for usage." >&2; exit 1; }
 eval set -- "$PARSED"
 
@@ -104,6 +123,11 @@ while true; do
     -u|--no-uncultured) no_uncultured="yes"; shift ;;
     -q|--query) extra="$2"; shift 2 ;;
     -M|--max-records) max_records="$2"; shift 2 ;;
+    -G|--genomes) genomes="$2"; shift 2 ;;
+    -e|--evalue) evalue="$2"; shift 2 ;;
+    -S|--min-score) min_score="$2"; shift 2 ;;
+    -C|--min-coverage) min_coverage="$2"; shift 2 ;;
+    -x|--strict) strict="yes"; shift ;;
     -s|--shared) shared="$2"; shift 2 ;;
     -D|--driver-partition) driver_part="$2"; shift 2 ;;
     -T|--driver-time) driver_time="$2"; shift 2 ;;
@@ -132,12 +156,26 @@ fi
 for value in "$min_length" "$max_length" "$max_records"; do
   [[ "$value" =~ ^[1-9][0-9]*$ ]] || fail "'$value' must be a whole number above 0"
 done
+[[ "$genomes" == "reference" || "$genomes" == "all" ]] || fail "--genomes must be reference or all"
+[[ "$evalue" =~ ^[0-9.]+([eE]-?[0-9]+)?$ ]] || fail "--evalue must be a number such as 1e-10"
+for value in "$min_score" "$min_coverage"; do
+  [[ "$value" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] || fail "'$value' must be between 0 and 1 (e.g. 0.7)"
+done
 [[ "$min_length" -le "$max_length" ]] || fail "--min-length is larger than --max-length"
 command -v python3 > /dev/null || fail "python3 is not available"
 
 if [[ -n "$genes" ]]; then
   [[ -f "$genes" ]] || fail "--gene-file not found: $genes"
   genes="$(readlink -f "$genes")"
+fi
+
+# Genes with something in the 4th column (reference proteins) are also searched with an HMM
+use_hmm="no"
+if [[ -n "$genes" ]] && awk -F'\t' '!/^#/ && $4 ~ /[^ \r]/ {found = 1} END {exit !found}' "$genes"; then
+  use_hmm="yes"
+  [[ "$mode" == "cds" ]] || fail "the HMM search is for proteins, so it needs --mode cds"
+elif [[ "$strict" == "yes" ]]; then
+  fail "--strict needs reference proteins in the gene list (column 4)"
 fi
 
 workdir="${workdir:-$(pwd)/work/${NAME}}"
@@ -148,12 +186,15 @@ done
 
 # Everything that decides which sequences are found, and how they are filtered (deploy.sh notices changes)
 search_settings="taxid ${taxid} | ${mode} | length ${min_length}-${max_length} | no uncultured: ${no_uncultured} | extra: ${extra}"
+hmm_settings="score ${min_score} | coverage ${min_coverage} | strict: ${strict}"
 
 echo "Run name (unique): ${NAME}"
 echo "Partition: ${PART:-none, running in this shell}"
 echo "Working directory: ${workdir}"
 echo "Search: ${genes:-symbols [${symbols}] keywords [${keywords}]}"
 echo "Settings: ${search_settings} | complete only: ${complete_only}"
+[[ "$use_hmm" == "yes" ]] && echo "HMM search: ${genomes} genomes | E-value ${evalue} | ${hmm_settings}"
 
 export NAME PART workdir symbols keywords genes taxid mode min_length max_length max_records
 export complete_only no_uncultured extra shared
+export use_hmm genomes max_genomes evalue min_score min_coverage strict resources_dir

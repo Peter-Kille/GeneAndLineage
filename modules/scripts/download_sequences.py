@@ -26,13 +26,6 @@ COLUMNS = ["id", "gene", "taxid", "organism", "partial", "nucleotide", "location
 CDS_ID = re.compile(r"^lcl\|(.+?)_cds_(?:(.+)_)?(\d+)$")
 
 
-def read_fasta(text):
-    # Only a > at the start of a line begins a sequence: partial genes also have one in their location (<1..>794)
-    for entry in re.split(r"^>", text, flags=re.MULTILINE)[1:]:
-        header, _, sequence = entry.partition("\n")
-        yield header.strip(), "".join(sequence.split()).upper()
-
-
 def accession_of(header, mode):
     """The accession a downloaded sequence belongs to"""
     if mode == "nucleotide":
@@ -79,7 +72,7 @@ def main():
             if not os.path.exists(path):
                 text = download(batch, args.mode)
                 # NCBI sometimes leaves records out of a large batch: ask for those once more
-                got = {accession_of(header, args.mode) for header, _ in read_fasta(text)}
+                got = {accession_of(header, args.mode) for header, _ in ncbi.read_fasta(text)}
                 missing = [a for a in batch if a not in got]
                 if missing:
                     text = text.rstrip("\n") + "\n" + download(missing, args.mode)
@@ -89,7 +82,7 @@ def main():
             with open(path) as fh:
                 text = fh.read()
 
-            for header, sequence in read_fasta(text):
+            for header, sequence in ncbi.read_fasta(text):
                 accession = accession_of(header, args.mode)
                 if accession not in records or not sequence:
                     continue
@@ -123,7 +116,7 @@ def main():
         fh.writelines("%s\t%s\t%s\n" % (a, records[a]["organism"], records[a]["description"]) for a in absent)
     ncbi.log("Sequences: %d. Left out: %d by length, %d partial, %d without a nucleotide sequence"
              % (len(written), dropped["length"], dropped["partial"], len(absent)))
-    if not written:
+    if records and not written:
         ncbi.stop("no sequences are left. Check the length limits.")
 
 

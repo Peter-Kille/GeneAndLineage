@@ -7,6 +7,7 @@ and tries again if NCBI is busy or the connection drops.
 import http.client
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -89,7 +90,7 @@ def search(db, term, retstart=0, retmax=0):
     return ask("esearch", read, db=db, term=term, retstart=retstart, retmax=retmax, retmode="json")
 
 
-def summaries(db, ids):
+def summaries(db, ids, key="accessionversion"):
     """Yield the summary of each record. ids: UIDs or accessions."""
     done = 0
     for batch in chunks(ids, 300):
@@ -100,8 +101,35 @@ def summaries(db, ids):
             return answer["result"]
         result = ask("esummary", read, db=db, id=",".join(batch), retmode="json")
         for uid in result.get("uids", []):
-            if "accessionversion" in result[uid]:
+            if key in result[uid]:
                 yield result[uid]
         done += len(batch)
         if done % 3000 == 0 or done == len(ids):
             log("  record details: %d of %d" % (done, len(ids)))
+
+
+def read_fasta(text):
+    """Yield (header, sequence)"""
+    # Only a > at the start of a line begins a sequence: the header of a partial gene has one too (<1..>794)
+    for entry in re.split(r"^>", text, flags=re.MULTILINE)[1:]:
+        header, _, sequence = entry.partition("\n")
+        yield header.strip(), "".join(sequence.split()).upper()
+
+
+def proteins(accessions):
+    """Return {accession: protein sequence} for NCBI protein accessions"""
+    def read(response):
+        text = read_text(response)
+        if text.strip() and not text.lstrip().startswith(">"):
+            raise ValueError("not a FASTA file: " + text.strip()[:100])
+        return text
+    found = {}
+    for number, batch in enumerate(chunks(accessions, 200), start=1):
+        for header, sequence in read_fasta(ask("efetch", read, db="protein", id=",".join(batch), rettype="fasta", retmode="text")):
+            name = header.split()[0]
+            if "|" in name:                     # Swiss-Prot style: sp|Q9X839.3|CYC2_STRCO
+                name = name.split("|")[1]
+            found[name] = sequence
+        if number % 5 == 0:
+            log("  proteins: %d of %d" % (len(found), len(accessions)))
+    return found
