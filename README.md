@@ -165,7 +165,7 @@ A protein search finds more distant relatives of a gene than a nucleotide search
 - **Use `-x` for this.** Without it, wrongly named genes stay among the targets.
 - **Check the score limit first.** A real gene that scores below the limit becomes a look-alike and takes reads away from your gene. This happens if the reference proteins do not cover all forms of the gene. Look in `<name>.hmm_rejected.tsv` for organisms that you expect to have the gene.
 
-To add these files to a run that has already finished, give the same command again after `rm work/<name>/.done_4-dedupe`.
+To add these files to a run that has already finished, give the same command again after `rm -f work/<name>/.done_{2B-check_hits,4-dedupe}`. The genomes are not searched again.
 
 ## What counts as redundant
 
