@@ -23,6 +23,11 @@ python3 "${scriptdir}/dedupe.py" \
     --shared "${shared}" \
     --output "${outdir}/${NAME}"
 
+# What the HMM check left out, and why
+if [[ "${use_hmm}" == "yes" ]]; then
+    { echo ""; cat "${seqdir}/rejected.txt"; } >> "${outdir}/${NAME}.report.txt"
+fi
+
 # Records that were found, but have no nucleotide sequence at NCBI (e.g. protein-only entries)
 {
     echo ""

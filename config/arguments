@@ -86,7 +86,8 @@ HMM search (for genes with reference proteins in the gene list, see README):
   -e, --evalue N            Largest E-value - default 1e-10
   -S, --min-score N         Score needed, as a fraction of that of the reference proteins, 0-1 - default 0.5
   -C, --min-coverage N      Part of the HMM that a complete protein covers, 0-1 - default 0.7
-  -x, --strict              Leave out genes found by name if they do not match the HMM (default: only mark them)
+  -x, --strict              Leave out genes found by name if they do not match the HMM (default: only mark them).
+                            Proteins that only the HMM search found are always left out if they do not match
 
 Lineage:
   -s, --shared own|lca      If one sequence occurs in several organisms: own (default) = lineage of the sequence

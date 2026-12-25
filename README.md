@@ -64,7 +64,7 @@ amoA               amoA   ammonia monooxygenase subunit A
 The columns are: name, symbols, keywords. Leave symbols or keywords empty if you don't need them, but keep both tabs. The name goes in the `gene` column of the taxonomy file. A record found by two genes belongs to the first in the list.
 
 - **Symbols** are matched to the gene name of the record, **keywords** to the protein name and title. `*` at the end of a word works as a wildcard.
-- **Names joined by a slash are one word at NCBI.** A search for `geosmin` misses "germacradienol/geosmin synthase", and `germacradienol*` finds it. Keep the part before the `*` long: NCBI only uses the first 600 variations, so a short one such as `geo*` misses records without a warning.
+- **Write a keyword as NCBI holds it, from its first character.** NCBI makes one word of a name with a slash or a hyphen in it, and a `*` only matches the end of a word. So `geosmin` misses "germacradienol/geosmin synthase" while `germacradienol*` finds it, and `2-methylisoborneol*` finds about 1,250 records where `methylisoborneol*` finds 1. Keep the part before the `*` long: NCBI only uses the first 600 variations, so a short one such as `geo*` misses records without a warning.
 - **Look at `<name>.search.tsv`** for the number of records per term. If it is much lower than you expect, the gene probably has other names.
 - **The search trusts NCBI's annotation.** Wrongly named genes are included, and genes with another name are missed.
 - **Common genes** have very many records (`recA` in Bacteria: about 300,000). The pipeline stops above 100,000 (`-M`). Narrow the search with a smaller taxonomic group or a higher `-l`. `-u` leaves out environmental sequences: for bacterial `amoA` that is 1,700 instead of 68,000 records.
@@ -109,12 +109,15 @@ Genes without references are only searched by name, so both kinds can be in one 
 - all **motifs**, if you gave any
 - **partial genes** are judged on the part that is there, and marked `partial`
 
-**Genes found by name are checked too.** They are kept, but marked `hmm_match = no` in the metadata if they do not match. `-x` leaves them out. Use it if wrongly named genes would disturb your read counts.
+**What `-x` does, and does not do.** A protein that only the genome search found is kept only if it matches, whether or not you use `-x`: all that is known about it is its similarity to the model. A gene found **by name** is kept even if it does not match, and marked `hmm_match = no`; `-x` leaves those out as well. So the rejected table is usually long without `-x`.
+
+**Read the report.** It says how many proteins were left out and why, with the highest score among them. A long list of "without motif" means the motif is too strict, and a limit just above a group of good hits means `-S` is too high.
 
 **Choosing references**
 - Take 3 or more proteins with a proven function, from groups as different as the gene occurs in. The score of the most unusual one sets the limit.
 - Related genes with another function are the main risk. With references from *Nitrosomonas* and *Nitrosospira*, true `amoA` scores about 600 and its relative `pmoA` (methane monooxygenase) about 270, so 0.5 separates them. Look at the scores in `<name>.metadata.tsv` and `<name>.hmm_rejected.tsv`: there is usually a gap between the gene and its relatives, and `-S` should be in it.
 - Use motifs sparingly, and as general as the literature allows. A motif copied from one protein (`NDLFSYQRE`) rejects a third of the likely geosmin synthases.
+- **A gene with two distant forms** needs references from both, or it finds only one of them. MIB synthase is about 44% identical between actinomycetes and cyanobacteria: with cyanobacterial references alone, every *Streptomyces* MIB synthase scores far below the limit and is left out. `examples/mib.tsv` covers both forms in one model. If one model cannot cover both, give each form a line of its own, with a name of its own.
 - Changing `-S`, `-C`, `-x` or the motifs takes a minute, because the genomes are not searched again.
 
 **Example: geosmin synthase in all Bacteria** (`examples/geosmin.tsv`, December 2026)
@@ -126,6 +129,8 @@ Genes without references are only searched by name, so both kinds can be in one 
 | by name and HMM, with `-x` | 4,077 | 2,803 |
 
 Most of the genes that only the HMM found are called "terpene synthase family protein". 82 of the sequences found by name do not match the model. Searching 22,957 genomes took 18 minutes with 4 tasks at a time.
+
+**Is the limit right?** For MIB synthase (`examples/mib.tsv`), 90% of the proteins kept at `-S 0.5` have the GPP methyltransferase of the MIB gene cluster as a neighbour in the genome, against 10% of those just below the limit. A gene of a known cluster can be checked that way; otherwise the scores themselves usually show where the gap is.
 
 ## Results
 

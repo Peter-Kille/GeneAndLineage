@@ -1,0 +1,10 @@
+# 2-methylisoborneol (MIB) synthase, by name and by HMM.
+# Columns: name, symbols, keywords, reference proteins, motifs
+# Name:   write the keyword as NCBI holds it: "2-methylisoborneol*" finds about 1,250 bacterial records,
+#         while "methylisoborneol*" finds 1, because the whole name is one word to NCBI.
+# HMM:    the gene has two forms that are only about 44% identical, so the references cover both:
+#         Streptomyces coelicolor (SCO7700), Streptomyces lasalocidi and Saccharopolyspora erythraea for the
+#         actinomycete form, Planktothricoides raciborskii and Pseudanabaena yagii for the cyanobacterial one.
+#         The cyanobacterial two are named "family 2 encapsulin cargo terpene cyclase" at NCBI, not by gene name.
+# Motif:  metal-binding NSE triad. The last position is E in actinomycetes and D in cyanobacteria, so both are allowed.
+MIB_synthase	mibC	2-methylisoborneol*	Q9F1Y6;D3KYU2;A4FG19;WP_054468580.1;WP_169364987.1	[ND]D[LIV]X[ST]XXX[ED]
