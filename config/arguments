@@ -24,6 +24,9 @@ no_uncultured="no"
 extra=""                    # extra Entrez search terms
 shared="own"                # own = lineage of the sequence that is kept, lca = only what identical sequences share
 
+# NCBI API key: a file with only the key in it. The key itself is never written to a log or a job command.
+api_key_file=""             # default: ~/.ncbi_api_key if it exists, otherwise $NCBI_API_KEY if it is set
+
 # HMM search, for genes that have reference proteins in the gene list
 genomes="reference"         # reference = one genome per species, all = every RefSeq genome (small groups only)
 max_genomes=50000           # stop if there are more genomes than this
@@ -95,15 +98,15 @@ Running:
   -D, --driver-partition P  Partition of the driver job - default epyc_long (or use -D epyc -T 3-00:00:00)
   -T, --driver-time T       Walltime of the driver job - default 7-00:00:00
   -F, --foreground          Run the driver in this shell (use inside tmux/screen) instead of as a Slurm job
+  -K, --api-key-file FILE   File with your NCBI API key: 10 requests per second instead of 3
+                            - default ~/.ncbi_api_key if it exists (see README)
   -h, --help                Show this help message
-
-A free NCBI API key makes the downloads about 3 times faster:  export NCBI_API_KEY=...
 HELP
   exit 0
 }
 
-PARSED=$(getopt -o n:p:w:t:g:k:f:m:l:L:cuq:M:G:e:S:C:xs:D:T:FNh \
-    --long name:,partition:,work:,taxid:,genes:,keywords:,gene-file:,mode:,min-length:,max-length:,complete-only,no-uncultured,query:,max-records:,genomes:,evalue:,min-score:,min-coverage:,strict,shared:,driver-partition:,driver-time:,foreground,local,help \
+PARSED=$(getopt -o n:p:w:t:g:k:f:K:m:l:L:cuq:M:G:e:S:C:xs:D:T:FNh \
+    --long name:,partition:,work:,taxid:,genes:,keywords:,gene-file:,api-key-file:,mode:,min-length:,max-length:,complete-only,no-uncultured,query:,max-records:,genomes:,evalue:,min-score:,min-coverage:,strict,shared:,driver-partition:,driver-time:,foreground,local,help \
     -- "$@") || { echo "Failed to parse options. Use --help for usage." >&2; exit 1; }
 eval set -- "$PARSED"
 
@@ -116,6 +119,7 @@ while true; do
     -g|--genes) symbols="$2"; shift 2 ;;
     -k|--keywords) keywords="$2"; shift 2 ;;
     -f|--gene-file) genes="$2"; shift 2 ;;
+    -K|--api-key-file) api_key_file="$2"; shift 2 ;;
     -m|--mode) mode="$2"; shift 2 ;;
     -l|--min-length) min_length="$2"; shift 2 ;;
     -L|--max-length) max_length="$2"; shift 2 ;;
@@ -178,6 +182,22 @@ elif [[ "$strict" == "yes" ]]; then
   fail "--strict needs reference proteins in the gene list (column 4)"
 fi
 
+# The NCBI API key. Messages never show what was typed after -K, in case it is the key itself
+api_key_source="none (3 requests per second)"
+if [[ -n "$api_key_file" ]]; then
+  [[ -f "$api_key_file" ]] || fail "--api-key-file needs the name of a file with your key in it, not the key itself (see README)"
+elif [[ -z "$NCBI_API_KEY" && -f "${HOME}/.ncbi_api_key" ]]; then
+  api_key_file="${HOME}/.ncbi_api_key"
+fi
+if [[ -n "$api_key_file" ]]; then
+  api_key_file="$(readlink -f "$api_key_file")"
+  [[ "$(tr -d '[:space:]' < "$api_key_file")" =~ ^[A-Za-z0-9]+$ ]] || fail "$api_key_file must hold only your NCBI API key"
+  [[ -z "$(find "$api_key_file" -perm /077)" ]] || echo "Note: other users may be able to read your API key. Protect it with: chmod 600 $api_key_file"
+  api_key_source="from ${api_key_file}"
+elif [[ -n "$NCBI_API_KEY" ]]; then
+  api_key_source="from \$NCBI_API_KEY"
+fi
+
 workdir="${workdir:-$(pwd)/work/${NAME}}"
 mkdir -p "$workdir" && workdir="$(cd "$workdir" && pwd -P)" || fail "cannot create the work folder $workdir"
 for p in "$pipedir" "$workdir"; do
@@ -195,6 +215,9 @@ echo "Search: ${genes:-symbols [${symbols}] keywords [${keywords}]}"
 echo "Settings: ${search_settings} | complete only: ${complete_only}"
 [[ "$use_hmm" == "yes" ]] && echo "HMM search: ${genomes} genomes | E-value ${evalue} | ${hmm_settings}"
 
+echo "NCBI API key: ${api_key_source}"
+
+export api_key_file
 export NAME PART workdir symbols keywords genes taxid mode min_length max_length max_records
 export complete_only no_uncultured extra shared
 export use_hmm genomes max_genomes evalue min_score min_coverage strict resources_dir

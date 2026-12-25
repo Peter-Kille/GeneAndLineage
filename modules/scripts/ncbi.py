@@ -1,7 +1,7 @@
 """
 ncbi.py - talk to the NCBI E-utilities (used by the other scripts).
 
-It keeps to NCBI's limits (3 requests per second, or 10 with an API key in $NCBI_API_KEY),
+It keeps to NCBI's limits (3 requests per second, or 10 with an API key),
 and tries again if NCBI is busy or the connection drops.
 """
 import http.client
@@ -15,7 +15,18 @@ import urllib.parse
 import urllib.request
 
 BASE = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/"
-API_KEY = os.environ.get("NCBI_API_KEY", "")
+
+
+def read_api_key():
+    """The key from the file that deploy.sh found ($api_key_file), otherwise from $NCBI_API_KEY"""
+    path = os.environ.get("api_key_file")
+    if path:
+        with open(path) as fh:
+            return "".join(fh.read().split())
+    return os.environ.get("NCBI_API_KEY", "").strip()
+
+
+API_KEY = read_api_key()
 EMAIL = os.environ.get("NCBI_EMAIL", "")
 PAUSE = 0.11 if API_KEY else 0.36
 TRIES = 6
@@ -53,8 +64,11 @@ def ask(tool, read, **parameters):
                 return read(response)
         except urllib.error.HTTPError as error:
             problem = "HTTP %d %s" % (error.code, error.reason)
+            answer = error.read(300).decode(errors="replace")
+            if API_KEY and "api key" in answer.lower():     # NCBI repeats the key in its answer: do not show it
+                stop("NCBI does not accept your API key. Check it at NCBI (Account settings > API Key Management).")
             if error.code in (400, 414) and attempt >= 2:
-                raise Rejected(problem + " " + error.read(300).decode(errors="replace"))
+                raise Rejected(problem + " " + answer)
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError) as error:
             problem = "%s: %s" % (type(error).__name__, error)
         if attempt < TRIES:

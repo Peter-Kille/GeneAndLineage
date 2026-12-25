@@ -40,7 +40,17 @@ Then map metagenomes against the result:
 
 Follow a run with `tail -f work/<name>/0-log/0_driver_<jobid>.out`. If a stage fails, fix the cause and give the same command again: finished stages, and sequences already downloaded, are not repeated. `./deploy.sh -h` lists all options.
 
-**API key.** NCBI allows 3 requests per second, or 10 with a free key (NCBI account > Settings > API Key Management). Put `export NCBI_API_KEY=...` in your `~/.bashrc`, not in this repository.
+### NCBI API key (optional)
+
+NCBI allows 3 requests per second, or 10 with a free key. Create one in your NCBI account (Account settings > API Key Management), and save it once in a file that only you can read:
+
+```bash
+(umask 077; read -rsp "NCBI API key: " key && echo "$key" > ~/.ncbi_api_key)
+```
+
+The pipeline finds `~/.ncbi_api_key` by itself. For a key in another file, use `-K /path/to/file`. A key in `$NCBI_API_KEY` also works. The first lines of the output say which one is used.
+
+The key is personal: keep it out of this repository. It is not written to the logs, the results or the job commands. It speeds up the search by name and the lineages; the genome downloads of the HMM search do not use it.
 
 ## Choosing search terms
 
