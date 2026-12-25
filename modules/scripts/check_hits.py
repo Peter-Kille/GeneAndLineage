@@ -9,10 +9,12 @@ A gene with a model is checked however it was found:
 Output (in --output folder)
   checked.fasta, checked.tsv   sequences.fasta and .tsv, plus the genes found by HMM and the columns of the check
   rejected.tsv                 what was left out, and why
+  rejected.txt                 a summary of that, for the report
 """
 import argparse
 import csv
 import glob
+import re
 import os
 from collections import Counter
 
@@ -43,6 +45,32 @@ def get_proteins(accessions, path):
             fh.writelines(">%s\n%s\n" % item for item in proteins.items())
         os.rename(path + ".part", path)
     return {accession: proteins[accession] for accession in accessions if accession in proteins}
+
+
+def summary(rejected):
+    """Lines for the report: how many were left out per gene and reason, and what to look at"""
+    lines = ["Left out by the HMM check: %d (listed in the hmm_rejected table)" % len(rejected),
+             "  similar proteins in genomes, always left out:    %d" % sum(r["found_by"] == "hmm" for r in rejected),
+             "  found by name, only left out with --strict:      %d" % sum(r["found_by"] == "name" for r in rejected)]
+    reasons = {}
+    for record in rejected:
+        # "only 47% of the model fits" and "length 90" have a different number each time: count them together
+        # The same reason reads differently each time ("only 47% of the model fits", "score below 282",
+        # which is lower for a partial gene): the numbers are left out, so they count together
+        reason = " ".join(re.sub(r"[0-9.]+%?", "", record["reason"]).split())
+        reason = {"only of the model fits": "too little of the model fits",
+                  "only of the protein fits": "too little of the protein fits"}.get(reason, reason)
+        score = float(record["hmm_score"]) if record["hmm_score"] != "NA" else 0
+        reasons.setdefault((record["gene"], reason), []).append(score)
+    if reasons:
+        lines += ["", "gene\treason\tnumber\thighest score"]
+        lines += ["%s\t%s\t%d\t%.0f" % (gene, reason, len(scores), max(scores))
+                  for (gene, reason), scores in sorted(reasons.items(), key=lambda item: -len(item[1]))]
+    for gene in sorted({gene for gene, reason in reasons if reason.startswith("without motif")}):
+        number = sum(len(scores) for (g, reason), scores in reasons.items() if g == gene and reason.startswith("without motif"))
+        lines += ["", "NOTE: %d protein(s) fit the model of %s well, but do not have its motif. If that is more "
+                      "than a few, the motif is probably too strict." % (number, gene)]
+    return lines
 
 
 def main():
@@ -110,7 +138,7 @@ def main():
             records.append(dict(row, found_by="hmm"))
 
     # 3. Write what is kept, and what is not
-    counts = Counter()
+    counts, left_out = Counter(), []
     with open(os.path.join(args.output, "checked.fasta"), "w") as fasta, \
             open(os.path.join(args.output, "checked.tsv"), "w") as table, \
             open(os.path.join(args.output, "rejected.tsv"), "w") as rejected:
@@ -125,6 +153,9 @@ def main():
                 table.write(line)
             else:
                 rejected.write(line)
+                left_out.append(record)
+    with open(os.path.join(args.output, "rejected.txt"), "w") as fh:
+        fh.write("\n".join(summary(left_out)) + "\n")
     for (found_by, match, keep), number in sorted(counts.items()):
         ncbi.log("found by %s, matches the HMM: %s, %s: %d" % (found_by, match, "kept" if keep else "left out", number))
     if not any(keep for _, _, keep in counts):
