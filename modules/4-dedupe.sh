@@ -5,7 +5,8 @@
 #SBATCH --mem=16000             # in megabytes, unless unit explicitly stated
 #SBATCH --time=12:00:00        # walltime limit
 
-# Step 4: keep the longest of redundant sequences, and write the FASTA and taxonomy table
+# Step 4: keep the longest of redundant sequences, and write the FASTA and taxonomy table,
+# and the same genes as protein
 
 echo "hostname=$(hostname)"
 echo "SLURM_JOB_ID=${SLURM_JOB_ID}"
@@ -27,3 +28,15 @@ python3 "${scriptdir}/dedupe.py" \
     echo ""
     echo "Records found without a nucleotide sequence: $(wc -l < "${seqdir}/not_available.txt") (listed in ${seqdir}/not_available.txt)"
 } >> "${outdir}/${NAME}.report.txt"
+
+# The kept genes as protein. After an HMM search also their look-alikes: related proteins that are not the gene
+if [[ "${mode}" == "cds" ]]; then
+    hits=()
+    [[ "${use_hmm}" == "yes" ]] && hits=(--hits "${hitdir}")
+    python3 "${scriptdir}/write_proteins.py" \
+        --fasta "${outdir}/${NAME}.fasta" \
+        --sequences "${seqdir}" \
+        "${hits[@]}" \
+        --output "${outdir}/${NAME}" > "${seqdir}/proteins.txt"
+    { echo ""; cat "${seqdir}/proteins.txt"; } | tee -a "${outdir}/${NAME}.report.txt"
+fi
