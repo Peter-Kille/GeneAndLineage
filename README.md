@@ -139,6 +139,8 @@ In `outdir/<name>/`:
 | File | Contents |
 |---|---|
 | `<name>.fasta` | The sequences that were kept |
+| `<name>.faa` | The same sequences as protein, with the same IDs |
+| `<name>.lookalikes.faa` | HMM search: related proteins that are not the gene (see [Proteins for a DIAMOND search](#proteins-for-a-diamond-search)) |
 | `<name>.taxonomy.tsv` | `id`, `gene`, domain, phylum, class, order, family, genus, species, `taxid` |
 | `<name>.metadata.tsv` | Origin of each sequence (organism, accession, position, protein), complete or partial, how many sequences it stands for, the species that have it, the full NCBI lineage, how it was found, and the result of the HMM check |
 | `<name>.redundant.tsv` | Every sequence that was removed, and the one kept instead |
@@ -148,6 +150,22 @@ In `outdir/<name>/`:
 | `<name>.models.hmm` | HMM search: the models |
 
 The sequence ID holds both accessions: `LC951420.1_cds_BIO40655.1_1` is protein BIO40655.1 in nucleotide record LC951420.1. Ranks that NCBI does not give are `NA`.
+
+## Proteins for a DIAMOND search
+
+A protein search finds more distant relatives of a gene than a nucleotide search. [Metagenomic-Targeted-gene-mapping](https://github.com/Peter-Kille/Metagenomic-Targeted-gene-mapping) does one if you add the two protein files:
+
+```bash
+./deploy.sh -n run1 -p epyc -t /path/to/trimmed -G -i 0.8 -q 0.5 \
+    -g mygenes.fasta -x mygenes.taxonomy.tsv -P mygenes.faa -L mygenes.lookalikes.faa
+```
+
+- **`<name>.faa`** holds the kept genes, translated from `<name>.fasta`.
+- **`<name>.lookalikes.faa`** holds the related proteins whose HMM score was too low. A read that fits one of these better than the gene is not counted. Genes that were rejected for another reason, such as a missing motif, may be real, so they are left out of both files.
+- **Use `-x` for this.** Without it, wrongly named genes stay among the targets.
+- **Check the score limit first.** A real gene that scores below the limit becomes a look-alike and takes reads away from your gene. This happens if the reference proteins do not cover all forms of the gene. Look in `<name>.hmm_rejected.tsv` for organisms that you expect to have the gene.
+
+To add these files to a run that has already finished, give the same command again after `rm -f work/<name>/.done_{2B-check_hits,4-dedupe}`. The genomes are not searched again.
 
 ## What counts as redundant
 
